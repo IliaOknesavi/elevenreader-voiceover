@@ -19,19 +19,42 @@ import record as R  # noqa: E402
 PENDING = Path.home() / '.local/share/elevenreader-recorder/speak-pending.json'
 
 
+# Признаки кода в `строке`: пути, расширения, флаги, ключи, смесь букв и цифр, camelCase, латиница через дефис.
+CODE_LIKE = re.compile(r'[/\\_=<>{}$@#|~]|\.\w|^-|:\S|\(\)|[a-z][A-Z]|\d[A-Za-z]|[A-Za-z]\d|[A-Za-z]-[A-Za-z]')
+FILE_EXT = r'py|js|mjs|ts|tsx|jsx|json|md|html|css|sh|zsh|mp3|wav|txt|ya?ml|toml|lock|png|jpe?g|svg|zip|asar|plist|log'
+# Что голосом не читается: пути, имена файлов, хеши, ID из букв и цифр, snake_case, эмодзи.
+NOISE = [
+    (r'(?<![\w/])(?:~|\.{1,2})?/(?:[\w.\-~@]+/)*[\w.\-~@]*[\w\-~@]', ''),
+    (rf'\b[\w\-]+\.(?:{FILE_EXT})\b', ''),
+    (r'\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b', ''),
+    (r'\b[a-z]+:[A-Za-z0-9]{6,}\b', ''),
+    (r'\b(?=\w*\d)(?=\w*[A-Za-z])[A-Za-z0-9]{8,}\b', ''),
+    (r'\b\w+_\w+\b', ''),
+    (r'[\U0001F000-\U0001FAFF☀-➿⬀-⯿️‍]', ''),
+    (r'\s*→\s*', ', '),
+]
+
+
 def to_speech(md: str) -> str:
-    """Markdown to text worth hearing: code blocks, tables and link targets go, the words stay."""
+    """Markdown to text worth hearing: code, tables, link targets, paths, hashes and ids go, the words stay."""
     t = re.sub(r'```.*?```', ' ', md, flags=re.S)
     t = re.sub(r'^[ \t]*\|.*\|[ \t]*$', '', t, flags=re.M)  # строки таблиц
+    t = re.sub(r'^[ \t]*(?:-{3,}|\*{3,})[ \t]*$', '', t, flags=re.M)
     t = re.sub(r'!\[[^\]]*\]\([^)]*\)', ' ', t)
     t = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', t)
-    t = re.sub(r'`([^`]*)`', r'\1', t)
+    t = re.sub(r'https?://\S+', ' ', t)
+    t = re.sub(r'`([^`\n]*)`', lambda m: '' if CODE_LIKE.search(m.group(1).strip()) else m.group(1), t)
     t = re.sub(r'^[ \t]{0,3}#{1,6}[ \t]*', '', t, flags=re.M)
     t = re.sub(r'^[ \t]*(?:[-*+]|\d+[.)])[ \t]+', '', t, flags=re.M)
     t = re.sub(r'^[ \t]*>[ \t]?', '', t, flags=re.M)
     t = re.sub(r'(\*\*|__|\*|~~)', '', t)
-    t = re.sub(r'https?://\S+', ' ', t)
-    t = re.sub(r'^[ \t]+$', '', re.sub(r'[ \t]+', ' ', t), flags=re.M)
+    for pattern, repl in NOISE:
+        t = re.sub(pattern, repl, t)
+    t = re.sub(r'\(\s*(?:(?:см|напр)\.?)?\s*[,.;:]?\s*\)', '', t)  # скобки, оставшиеся пустыми или с одним «см.»
+    t = re.sub(r'[ \t]+([,.;:!?)])', r'\1', re.sub(r'\([ \t]+', '(', t))
+    t = re.sub(r'([,;:])(?:[ \t]*[,;:])+', r'\1', t)
+    t = re.sub(r'^[ \t]*[,.;:][ \t]*', '', t, flags=re.M)
+    t = re.sub(r'^[ \t]+|[ \t]+$', '', re.sub(r'[ \t]+', ' ', t), flags=re.M)
     return re.sub(r'\n{3,}', '\n\n', t).strip()
 
 
@@ -176,7 +199,17 @@ async def speak(a, text):
 
 def selftest():
     md = '## Итог\n\n**Важно:** см. [README](https://x.y/z) и `record.py`.\n\n```py\nprint(1)\n```\n\n| a | b |\n|---|---|\n\n- пункт один\n1. пункт два\n> цитата'
-    assert to_speech(md) == 'Итог\n\nВажно: см. README и record.py.\n\nпункт один\nпункт два\nцитата', repr(to_speech(md))
+    assert to_speech(md) == 'Итог\n\nВажно: см. README и.\n\nпункт один\nпункт два\nцитата', repr(to_speech(md))
+    cases = {
+        'Сам мод лежит в [/Users/hatiko/.claude/dev-mods/abc/ariadna-voice](/Users/hatiko/.claude/dev-mods/abc/ariadna-voice).': 'Сам мод лежит в.',
+        'Коммиты `c32fdf8` и `0e75941` есть только локально.': 'Коммиты и есть только локально.',
+        'Документ u:HMYK79v7hS удалён, голос cgbQ41PLifC0kaT2z34d вернулся \U0001F50A.': 'Документ удалён, голос вернулся.',
+        'Пишу `speak.py` и правлю `--voice`, статус `complete`, путь ~/.claude/skills (см. speak.py).': 'Пишу и правлю, статус complete, путь.',
+        'Частоты 48/44,1 кГц, и/или 1/2, дата 20.11.2026, ElevenReader → ffmpeg.': 'Частоты 48/44,1 кГц, и/или 1/2, дата 20.11.2026, ElevenReader, ffmpeg.',
+        'Поле snake_case_name и `ariadna-voice` и `Разказчик`.': 'Поле и и Разказчик.',
+    }
+    for src, want in cases.items():
+        assert to_speech(src) == want, (src, to_speech(src))
     print('selftest ok')
 
 
