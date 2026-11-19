@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "ElevenReader Recorder",
+  "version": "3.1.2",
+  "description": "Records ElevenReader narration of a single tab to lossless WAV and saves it into a project folder with on-disk verification.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://elevenreader.io/*"
+      ],
+      "js": [
+        "archive.js",
+        "recorder.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://elevenreader.io/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    }
+  ]
+}

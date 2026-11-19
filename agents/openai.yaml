@@ -1,0 +1,4 @@
+interface:
+  display_name: "ElevenReader voiceover"
+  short_description: "Record ElevenReader narration to WAV in the project"
+  default_prompt: "Use $elevenreader-voiceover to record my text through ElevenReader into this project's folder."
