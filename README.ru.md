@@ -143,6 +143,10 @@ python3 scripts/import-download.py ERREC-<ID>.zip --project ~/my-audiobook \
 - Вход в ElevenReader хранится в отдельном профиле Chromium в `~/.local/share/elevenreader-recorder/`.
 - Инструменты не автоматизируют вход и не обходят CAPTCHA и App Check.
 
+## Благодарности
+
+Recorder вырос из userscript [Eleven Downloader Pro](https://github.com/jdcampolargo/ElevenDownloaderPro) автора jdcampolargo, который ускоряет чтение в ElevenReader и сохраняет звук. Оттуда взяты идентификатор панели `er-downloader-panel` и приём с ускорением воспроизведения до 16×. Захват звука, приёмник и проверки написаны отдельно.
+
 ## Лицензия
 
 [MIT](LICENSE)

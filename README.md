@@ -144,6 +144,10 @@ The script checks the package before it writes anything to the project. After it
 - Your ElevenReader session lives in the dedicated Chromium profile under `~/.local/share/elevenreader-recorder/`.
 - The tools do not automate sign-in and do not bypass CAPTCHA or App Check.
 
+## Acknowledgements
+
+The Recorder started from [Eleven Downloader Pro](https://github.com/jdcampolargo/ElevenDownloaderPro) by jdcampolargo, a Tampermonkey userscript that speeds up ElevenReader playback and saves the audio. The panel id `er-downloader-panel` and the trick of raising playback speed to 16× come from it. Audio capture, the receiver and the checks were written separately.
+
 ## License
 
 [MIT](LICENSE)
