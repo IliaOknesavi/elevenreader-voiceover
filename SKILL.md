@@ -49,7 +49,7 @@ text.txt, parts/  # source text and the raw MP3 of each part
 
 ## Reading aloud
 
-`echo '<text>' | uv run -q --with playwright python <skill>/scripts/speak.py --voice '<Voice>'` plays the text through the speakers as it streams, Markdown reduced to speech. It prints "звук пошёл через N с" when the sound starts; expect about 25–30 s from a cold start. SIGTERM stops it and still tidies the account; a harder kill is tidied by the next run. The recorder rules below apply to it as well.
+`echo '<text>' | uv run -q --with playwright python <skill>/scripts/speak.py --voice '<Voice>'` plays the text through the speakers as it streams, Markdown reduced to speech. It prints "звук пошёл через N с" when the sound starts; expect about 25–30 s from a cold start. SIGTERM silences it and saves the position while the download finishes and tidies the account; a harder kill is tidied by the next run. The audio is cached for a day in `~/.local/share/elevenreader-recorder/speak-cache/`, so the same text plays again within a second and resumes where it stopped. The recorder rules below apply to it as well.
 
 ## Rules
 

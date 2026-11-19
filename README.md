@@ -119,7 +119,7 @@ Options:
 echo "Hello from ElevenReader" | uv run -q --with playwright python scripts/speak.py --voice "<voice name>"
 ```
 
-From a cold start the first sound comes after about 25–30 seconds: starting the browser, importing the document and the site's own checks take most of it. Stopping it with SIGTERM or Ctrl+C still deletes the document and restores the account settings.
+From a cold start the first sound comes after about 25–30 seconds: starting the browser, importing the document and the site's own checks take most of it. Stopping it with SIGTERM or Ctrl+C silences the sound at once and remembers the position; the download finishes in the background, deletes the document and restores the account settings. The audio stays in `~/.local/share/elevenreader-recorder/speak-cache/` for a day after its last use, so reading the same text again starts within a second, from a second and a half before the place where it stopped.
 
 ### Extension mode
 
