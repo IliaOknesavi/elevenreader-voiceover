@@ -1,6 +1,6 @@
 ---
 name: elevenreader-voiceover
-description: Narrate a text file or an existing ElevenReader document through the ElevenReader web app and save lossless WAV into the current project, with SHA-256 checks on disk. Uses the ElevenReader Recorder extension in a separate Chromium profile and a local receiver on 127.0.0.1:10940. Use when the user asks to voice, narrate or record a text, lecture or script through ElevenReader. Not a replacement for the ElevenLabs API.
+description: Narrate a text file through the ElevenReader web app and save the original MP3 stream into the current project, with per-character and per-word timings and a completeness check. Runs Chromium without a window on a dedicated profile and reads the page's audio stream over CDP; an extension-based mode covers browsers without CDP. Use when the user asks to voice, narrate or record a text, lecture or script through ElevenReader. Not a replacement for the ElevenLabs API.
 ---
 
 # ElevenReader voiceover
@@ -8,70 +8,68 @@ description: Narrate a text file or an existing ElevenReader document through th
 `<skill>` below is the directory that holds this file. Shorthands used in the commands:
 
 ```sh
-R="python3 <skill>/scripts/reader.py"
+REC="uv run -q --with playwright python <skill>/scripts/record.py"
 H="uv run -q --with playwright python <skill>/scripts/headless.py"
 ```
 
-Recording runs in its own Chromium profile (`~/.local/share/elevenreader-recorder/chromium-profile`), separate from the user's browsers. The extension captures the Web Audio output of one ElevenReader tab, sends WAV parts to the local receiver in 256 KiB chunks with SHA-256, and the receiver writes them into the project and joins them.
-
 ## One-time setup
 
-1. `$R setup` builds the unpacked extension in `~/Downloads/ElevenReader-Recorder` and creates the pairing keys in `~/.config/elevenreader-recorder/config.json` (mode 600). The build folder's `local-config.js` holds the extension key: never print it, commit it or attach it to reports.
-2. If Playwright's Chromium is missing: `uv run -q --with playwright playwright install chromium`.
-3. Tell the user a browser window is about to open, then run `$H window`. The user signs in to ElevenReader in that window and closes it. Never type the user's password or one-time codes, and never work around CAPTCHA or sign-in checks.
-4. `$H probe` (headless) must print `"logged_in": true` and a `panel` object with `data-controller-build`.
+1. If Playwright has no Chromium yet: `uv run -q --with playwright playwright install chromium`. An already downloaded build is reused when a newer Playwright expects another one.
+2. Tell the user a browser window is about to open, then run `$H window`. The user signs in to ElevenReader in that window and closes it. Never type the user's password or one-time codes, and never work around CAPTCHA or sign-in checks. The session stays in `~/.local/share/elevenreader-recorder/chromium-profile`.
 
 ## Recording
 
-1. Pick the project root. Output goes to `<project>/outputs/elevenreader/<name>/<id8>/`.
-2. Get the document link. An existing document already has one: `https://elevenreader.io/reader/library/u:...`. For a text file, with the recorder window closed (the profile can be open only once), run `$H prepare --text-file '<text.txt>' --voice '<Voice>'`. It imports the text as a new document, selects the voice and 1× playback, and prints `{"url": ...}`. If the import went through and a later step failed, rerun with `--skip-import` so the text is not imported twice.
-3. Start `$R serve` in the background, then check it with `$R probe`.
-4. Start `$H window` in the background and leave the window open. The extension in it pulls jobs from the receiver.
-5. `$R job --project '<project>' --name '<name>' --url '<u:... link>' --voice '<Voice>' --speed 1` prints the job `id`. Status `queued` means the job is waiting for the tab.
-6. Wait for the background processes to finish and check `$R status <id>` now and then. The recording is finished only at `complete`, with `manifest.json`, `parts/*.wav` and the joined `<name>.wav` on disk.
-7. Stop `serve` and close the window.
+```sh
+$REC --text-file '<text.txt>' --project '<project root>' --name '<name>' --voice '<Voice>'
+```
 
-`--voice` is the exact voice name that Reader shows on the document (`Voice: <name>`). If the document uses another voice, the controller stops with an error. Switch the voice in Reader (Voice, pick, Save) or with `prepare`; never record with a different voice silently.
+Run it in the background for long texts; it prints progress every 15 s and a JSON summary at the end. What it does:
 
-A run takes about the speech duration divided by `--speed`. Speed 1 is the reliable setting. Speeds up to 16 work, but some runs above 1× produced truncated files, so verify the length after every fast run.
+1. Starts Chromium as a normal process without a window, muted, and attaches over CDP. The window must be closed: one profile, one browser.
+2. Sets the account's playback speed to 1× and, with `--voice`, its default voice; both are restored afterwards.
+3. Imports the text as a new document, so playback starts at the beginning, and checks the document's voice through the API.
+4. Presses Play and records every frame of the page's WebSocket stream: the MP3 bytes exactly as the server sent them and the character timings. The page plays fast so the player keeps requesting; the server reads at normal pace and delivers about 4× real time.
+5. Deletes the imported document (`--keep-docs` keeps it).
 
-`$H run --job <id> --minutes <N>` does step 4 without a window. ElevenReader may refuse audio playback in headless Chromium (see below), so prefer the window.
+Output in `<project>/outputs/elevenreader/<name>/<id8>/`:
 
-## Verification
+```text
+<name>.mp3        # original stream, 44.1 kHz 128 kbps for the voices tried so far
+alignment.json    # chars, start_ms, duration_ms for every character the server voiced
+words.json        # [{word, start_ms, end_ms}], server pause tags removed
+manifest.json     # status, voice, duration, speed, per-part counts and errors
+text.txt, parts/  # source text and the raw MP3 of each part
+```
 
-`complete` alone does not prove the audio is whole. Compare the WAV duration in `manifest.json` with the expected length of the text. When Whisper is available, transcribe a few points and the ending and compare them with the source. Report exactly which of these holds: signed in, panel present, job accepted, reading finished, file on disk, audio checked.
+`status: complete` means every part received exactly as many characters as the server counted for the document. Report the duration and speed from the summary. `alignment.json` keeps the server's pause tags such as `<break time="0.6s"/>`.
+
+`--voice` is the exact voice name in Reader; without it the account default stays. If the name is unknown the script lists the available voices.
+
+`--parts 2` splits the text into two documents recorded in parallel, about 8× in total, but only on accounts that keep two streams per device. Elsewhere the server closes the older stream, and the script stops with "сервер закрыл поток … запустите с --parts 1". Use the default single part unless the account is known to keep two.
 
 ## Rules
 
 - Record exactly the text the user asked for. Expanding hard-to-read abbreviations is fine; adding tags or content is not.
-- While recording, do not seek, press Play again, reload the tab or close it with unconfirmed parts. That duplicates or loses audio.
-- `error`, `stopping` and a set of saved parts are not a finished recording.
-- Do not bypass site protections (App Check, CAPTCHA, sign-in) and do not switch to a paid API as a hidden substitute.
+- Do not bypass site protections (App Check, CAPTCHA, sign-in), do not run extra profiles or accounts to get around the stream limit, and do not switch to a paid API as a hidden substitute.
+- `incomplete` is not a finished recording; say which part failed and why.
 
-## Known site behaviour
+## When something fails
 
-- ElevenReader changes its interface often. Selectors live in `assets/extension/bridge.js` and `scripts/headless.py`; the panel exposes its controller build in `data-controller-build`.
-- In headless Chromium the site may answer `AppCheck: 403` and never start audio (controller error "Reader не начал выдавать звук"). Use the window.
-- A job left `running` after its tab closed blocks the receiver, and new jobs stay `queued`. Run `$R stop <id>` twice (running, stopping, cancelled).
-- Parts of one recording can arrive with different sample rates (48 kHz and 44.1 kHz). The receiver then refuses to join them ("Форматы частей различаются"). The parts are intact: join them with ffmpeg and `aresample`, then verify.
-- Heavy CPU load during recording, such as video rendering, breaks the audio into fragments.
-- ElevenReader limits the amount of narration; around 200,000 characters is the reported ceiling.
+- "Нет входа в ElevenReader": run `$H window` and let the user sign in.
+- "Chromium завершился сразу": the profile is open in another window; close it.
+- No audio after Play, or `AppCheck` in the error: the site refused the windowless browser or asked for a captcha. Rerun with `--window` (a visible window where the user can act) and tell the user; never solve or bypass the check.
+- ElevenReader limits the amount of narration on an account; around 200,000 characters is the reported ceiling.
 
-## Codex desktop: built-in browser without the receiver
+## Alternative: extension and local receiver
 
-In the Codex desktop app the extension can also run in Codex's built-in browser and hand over a ZIP instead of talking to the receiver.
+The older path records the tab's Web Audio output through the ElevenReader Recorder extension into uncompressed WAV. Use it only where CDP is unavailable, such as the Codex desktop built-in browser.
 
-1. `$R setup`, then the user loads `~/Downloads/ElevenReader-Recorder` in Settings, Browser, Extensions, Load unpacked. Later updates: `python3 <skill>/scripts/update-recorder.py` copies the files and presses the extension's native Update button through Accessibility. Run it only when the user asks.
-2. Open the document under `https://elevenreader.io/reader/library`, pause, press Home on the Progress slider and check that Progress is 0.
-3. In the Recorder panel uncheck `er-use-receiver`, fill `er-job-name`, `er-job-id` (32 hex characters) and `er-job-voice`, then press `er-start-download`. Wait for `data-reading-complete=true` and the `er-export` link.
-4. Download `ERREC-<ID>.zip` with the normal browser download, then import it:
+```sh
+R="python3 <skill>/scripts/reader.py"
+```
 
-   ```sh
-   python3 <skill>/scripts/import-download.py '<ERREC-ID.zip>' --project '<project>' \
-     --name '<name>' --id '<ID>' --voice '<Voice>' --source '<u:... link>'
-   ```
+1. `$R setup` builds the extension in `~/Downloads/ElevenReader-Recorder` and creates pairing keys in `~/.config/elevenreader-recorder/config.json`. Never print, commit or attach `local-config.js`.
+2. Receiver mode: `$R serve` in the background, `$H window` in the background (keep it open), then `$R job --project '<project>' --name '<name>' --url '<https://elevenreader.io/reader/library/u:...>' --voice '<Voice>' --speed 1` and `$R status <id>` until `complete`. A document link comes from `$H prepare --text-file '<text.txt>' --voice '<Voice>'` with the window closed.
+3. Codex desktop built-in browser: the user loads the extension folder via Settings, Browser, Extensions, Load unpacked. In the Recorder panel uncheck `er-use-receiver`, fill `er-job-name`, `er-job-id` (32 hex characters) and `er-job-voice`, press `er-start-download`, wait for `data-reading-complete=true`, download `ERREC-<ID>.zip`, then `python3 <skill>/scripts/import-download.py '<zip>' --project '<project>' --name '<name>' --id '<ID>' --voice '<Voice>' --source '<u:... link>'`, and only after a successful import press `er-confirm-download`.
 
-   The script checks the id, name, voice, source, part order, SHA-256 and PCM format before it publishes the folder.
-5. Press `er-confirm-download` only after a successful import. It frees the audio buffers held by the tab.
-
-Extension internals, panel attributes and troubleshooting: [references/extension.md](references/extension.md).
+Known issues of this path: speeds above 1× have produced truncated files, parts can arrive at 48 kHz and 44.1 kHz and then need joining with ffmpeg, heavy CPU load breaks the audio, a job left `running` blocks the receiver until `$R stop <id>` is run twice. Details: [references/extension.md](references/extension.md).

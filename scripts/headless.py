@@ -14,6 +14,9 @@ import argparse, json, re, subprocess, sys, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from record import browser_exe  # noqa: E402
+
 EXT = Path.home() / 'Downloads/ElevenReader-Recorder'
 PROFILE = Path.home() / '.local/share/elevenreader-recorder/chromium-profile'
 LIBRARY = 'https://elevenreader.io/reader/library'
@@ -27,7 +30,7 @@ def launch(p, headless):
     PROFILE.mkdir(parents=True, exist_ok=True)
     # channel=chromium: полноценный Chromium в новом headless-режиме, расширения в нём работают
     return p.chromium.launch_persistent_context(
-        str(PROFILE), channel='chromium', headless=headless,
+        str(PROFILE), executable_path=browser_exe(p), headless=headless,
         args=[f'--disable-extensions-except={EXT}', f'--load-extension={EXT}', '--autoplay-policy=no-user-gesture-required'],
         viewport={'width': 1400, 'height': 900})
 
@@ -45,7 +48,7 @@ def cmd_login(a):
     # Вход — в обычном Chromium без CDP и флагов автоматизации: Google отвергает управляемые браузеры.
     # --use-mock-keychain как у Playwright, иначе куки зашифруются ключом Связки и headless их не прочтёт.
     with sync_playwright() as p:
-        exe = p.chromium.executable_path
+        exe = browser_exe(p)
     PROFILE.mkdir(parents=True, exist_ok=True)
     print('Окно открыто. При первом запуске войдите в ElevenReader; во время записи держите окно открытым, затем закройте его (Cmd+Q).', flush=True)
     subprocess.run([exe, f'--user-data-dir={PROFILE}', '--use-mock-keychain', '--no-first-run', '--no-default-browser-check',

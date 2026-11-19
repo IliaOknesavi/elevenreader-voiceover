@@ -2,44 +2,48 @@
 
 [Русская версия](README.ru.md)
 
-Record ElevenReader narration to lossless WAV files in your project folder, either by asking an AI coding agent (Claude Code or Codex) or from the command line.
+Save ElevenReader narration of your own text as the original MP3 stream, with a timestamp for every character and word, either by asking an AI coding agent (Claude Code or Codex) or from the command line.
 
-The ElevenReader web app reads documents aloud with ElevenLabs voices but only plays the audio. This project adds a browser extension that captures the audio of one ElevenReader tab and a local receiver that writes it to disk with checksums.
+The ElevenReader web app reads documents aloud with ElevenLabs voices but only plays the audio. This project imports your text as a new document, plays it in a browser without a window, and records the audio stream the server sends to the page.
 
 > Unofficial project. It is not affiliated with or endorsed by ElevenLabs. Read the ElevenReader terms before you use the recordings, especially for anything commercial.
 
 ## How it works
 
 ```text
-reader.py job ──► receiver 127.0.0.1:10940 ◄── Recorder extension ──► elevenreader.io
-                         │                     (separate Chromium profile:
-                         ▼                      plays the document, captures Web Audio)
-        <project>/outputs/elevenreader/<name>/<id>/
-            manifest.json   parts/*.wav   <name>.wav
+record.py ──CDP──► Chromium (own profile, no window, muted) ──► elevenreader.io
+    ▲                                                   │
+    └──── WebSocket frames: MP3 bytes + character timings ┘
+                         │
+                         ▼
+   <project>/outputs/elevenreader/<name>/<id>/
+      <name>.mp3   alignment.json   words.json   manifest.json
 ```
 
-1. `reader.py job` queues a job with the project folder, a name, the ElevenReader document, the voice and the playback speed.
-2. The extension runs in its own Chromium profile. It takes the job, opens the document, checks the voice and the start position, mutes the tab and starts playback.
-3. It captures the tab's Web Audio output as the original PCM, with no microphone or screen recording, and sends WAV parts with SHA-256 to the receiver.
-4. The receiver confirms every part on disk and joins the parts into one WAV after reading has finished.
+1. `record.py` starts Chromium as an ordinary process on a dedicated profile and attaches to it over the Chrome DevTools Protocol.
+2. It imports the text as a new ElevenReader document, so playback starts at the beginning, and sets the account to 1× and the requested voice (both are restored afterwards).
+3. It presses Play and reads every frame of the page's WebSocket stream. Each frame carries a piece of MP3 and the start time and duration of each character in it.
+4. The MP3 pieces are written to disk as they arrive, byte for byte. The timings are shifted by the duration of everything before them and saved per character and per word.
+5. When the number of characters received equals the number the server counted for the document, the recording is complete and the imported document is deleted.
+
+The page plays the audio much faster than real time so that the player keeps asking for more. The server reads at normal pace and delivers about 4× real time, so an hour of speech takes about 15 minutes.
 
 ## Features
 
-- 24-bit PCM WAV at the source sample rate.
-- A part counts as saved only after its size, SHA-256 and WAV format are checked on disk. Sending a part twice does not duplicate audio.
-- A dedicated browser profile, so your everyday browser stays untouched.
-- The tab is muted while recording, and playback can run up to 16× real time.
-- The recording stops with an error if the document uses a different voice than the one requested.
-- A download mode (ZIP plus an import script) for browsers that block requests to localhost.
-- One skill folder that works as a Claude Code skill and as a Codex skill.
+- The audio is the server's own MP3 stream (44.1 kHz, 128 kbps for the voices tried so far), without decoding or re-encoding.
+- Character and word timings from the server's alignment, ready for subtitles or video editing.
+- A completeness check: the received character count must match the document's.
+- No window, no sound from the speakers, and your everyday browser stays untouched.
+- The imported document is removed and the account's voice and speed are restored after the run.
+- An agent skill for Claude Code and Codex in the same folder.
+- An older extension-based mode that records the tab's Web Audio output to WAV, for browsers without DevTools access such as the Codex desktop built-in browser.
 
 ## Requirements
 
-- macOS. The Python and Playwright parts should also run on Linux, but only macOS has been used so far; the Accessibility helper `scripts/reload-recorder.applescript` is macOS only.
-- Python 3.9 or newer.
-- [uv](https://docs.astral.sh/uv/) to run Playwright without a global install (or `pip install playwright`).
+- macOS. The Python parts should also run on Linux, but only macOS has been used so far.
+- Python 3.9 or newer and [uv](https://docs.astral.sh/uv/) (or `pip install playwright`).
+- Playwright's Chromium: `uv run -q --with playwright playwright install chromium`.
 - An ElevenReader account.
-- Optional: ffmpeg and Whisper to check recordings.
 
 ## Installation
 
@@ -63,90 +67,71 @@ For both agents, clone into one of these folders and link the other one to it:
 ln -s ~/.claude/skills/elevenreader-voiceover ~/.codex/skills/elevenreader-voiceover
 ```
 
-Then ask the agent something like "record chapter1.txt through ElevenReader with the voice Adam". On first use the skill guides the agent through building the extension, opening a window where you sign in to ElevenReader yourself, recording, and checking the result. Codex also reads `agents/openai.yaml` for the display name and the default prompt.
+Then ask the agent something like "record chapter1.txt through ElevenReader with the voice Adam". The skill tells the agent how to set up the browser, when to ask you to sign in, and how to read the result. Codex also reads `agents/openai.yaml` for the display name and the default prompt.
 
 ### Manual
 
 ```bash
 git clone https://github.com/IliaOknesavi/elevenreader-voiceover
 cd elevenreader-voiceover
-python3 scripts/reader.py setup
 uv run -q --with playwright playwright install chromium
 ```
 
-`reader.py setup` builds the unpacked extension in `~/Downloads/ElevenReader-Recorder` and creates the pairing keys in `~/.config/elevenreader-recorder/config.json`. The generated `local-config.js` contains the extension's key, so keep it private.
-
 ## Usage
 
-```bash
-R="python3 scripts/reader.py"
-H="uv run -q --with playwright python scripts/headless.py"
-
-$H window     # first run: sign in to ElevenReader in the window, then close it
-$H probe      # prints "logged_in": true and the Recorder panel state
-```
-
-Import a text file as a new document. The recorder window must be closed while `prepare` runs.
+Sign in once. A window opens; sign in to ElevenReader and close it.
 
 ```bash
-$H prepare --text-file chapter1.txt --voice "<voice name>"   # prints the document URL (u:...)
+uv run -q --with playwright python scripts/headless.py window
 ```
 
-Record it:
+Record:
 
 ```bash
-$R serve &        # local receiver
-$H window &       # keep this window open while recording
-$R job --project ~/my-audiobook --name "Chapter 1" \
-  --url "https://elevenreader.io/reader/library/u:..." --voice "<voice name>" --speed 1
-$R status <id>    # queued, running, complete, error, ...
+uv run -q --with playwright python scripts/record.py --text-file chapter1.txt \
+  --project ~/my-audiobook --name "Chapter 1" --voice "<voice name>"
 ```
 
-`--voice` is the name Reader shows on the document's voice button. `--speed` sets playback speed from 1 to 16. Speed 1 is the most reliable; faster runs save time, but some have produced truncated files, so check the duration afterwards. The output looks like this:
+The output:
 
 ```text
-<project>/outputs/elevenreader/<name>/<id8>/
-  text.txt          # only when the job was created from text
-  manifest.json     # source, voice, status, confirmed parts
-  parts/0001.wav …  # original PCM parts
-  <name>.wav        # joined file, written at status complete
+~/my-audiobook/outputs/elevenreader/Chapter 1/<id8>/
+  Chapter 1.mp3     # the recording
+  alignment.json    # {"chars": [...], "start_ms": [...], "duration_ms": [...]}
+  words.json        # [{"word": "...", "start_ms": 0.0, "end_ms": 46.0}, ...]
+  manifest.json     # status, voice, duration, speed, per-part details
+  text.txt          # the source text
+  parts/01.mp3      # raw stream of each part
 ```
 
-`complete` means every part was confirmed and joined. It does not prove that the site played the whole document, so compare the duration with the text and spot-check with Whisper if you can.
+Options:
 
-### Download mode
+- `--voice` is the voice name as Reader shows it. Without it the account's default voice is used.
+- `--window` shows the browser window, for when the site refuses to play in a windowless browser or asks for a captcha.
+- `--keep-docs` keeps the imported document in your library.
+- `--parts 2` splits the text into two documents recorded in parallel, about 8× in total. This needs an account that keeps two streams per device; on other accounts the server closes the first stream when the second opens, and the script stops with a message saying so.
 
-If the browser blocks requests to `127.0.0.1` (for example the built-in browser of the Codex desktop app), uncheck "Использовать локальный приёмник вместо скачивания" in the Recorder panel, fill in the name, a 32-character hex ID and the voice, and press "Записать этот документ". When reading finishes, download the `ERREC-<ID>.zip` package and import it:
+### Extension mode
 
-```bash
-python3 scripts/import-download.py ERREC-<ID>.zip --project ~/my-audiobook \
-  --name "Chapter 1" --id <ID> --voice "<voice name>" --source "https://elevenreader.io/reader/library/u:..."
-```
-
-The script checks the package before it writes anything to the project. After it succeeds, press "Файл проверен на диске" in the panel to free the audio held by the tab.
+`scripts/reader.py` and the extension in `assets/extension/` record the tab's Web Audio output into uncompressed WAV parts with SHA-256 receipts, through a local receiver on `127.0.0.1:10940` or as a downloadable ZIP. It is kept for browsers where DevTools access is not available. The setup and the panel are described in [SKILL.md](SKILL.md) and [references/extension.md](references/extension.md).
 
 ## Known issues
 
-- ElevenReader changes its interface often, and every change can break the selectors in `assets/extension/bridge.js` and `scripts/headless.py`.
-- In headless Chromium the site may reject playback with `AppCheck: 403`. Recording in the visible window works.
-- Parts of one recording sometimes arrive at different sample rates (48 kHz and 44.1 kHz). The receiver then refuses to join them; the parts are intact and can be joined with ffmpeg (`aresample`).
-- A job left `running` after its tab was closed blocks new jobs. Run `reader.py stop <id>` twice.
-- Heavy CPU load during recording, such as video rendering, breaks the audio into fragments.
-- The panel labels and the error messages are in Russian.
-
-[references/extension.md](references/extension.md) describes the extension's components, the panel attributes and more troubleshooting steps.
+- ElevenReader changes its interface often. The import dialog and the Play button are found by their labels in `scripts/record.py`.
+- One stream per account device is common; see `--parts` above.
+- `alignment.json` keeps the server's pause tags such as `<break time="0.6s"/>`; `words.json` leaves them out.
+- The messages printed by the scripts are in Russian.
 
 ## Security and privacy
 
-- The receiver listens on `127.0.0.1` only. The agent and the extension use separate random keys, stored with mode 600.
-- The extension asks only for the `storage` permission and for access to `http://127.0.0.1`. Its content scripts run on `elevenreader.io` only.
-- Audio is taken from the page's own Web Audio graph. The extension cannot reach the microphone, other tabs or the screen.
-- Your ElevenReader session lives in the dedicated Chromium profile under `~/.local/share/elevenreader-recorder/`.
+- The browser profile with your ElevenReader session lives in `~/.local/share/elevenreader-recorder/` and is used only by these scripts.
+- `record.py` talks to ElevenReader only through the page itself, with the page's own sign-in. It does not store tokens.
 - The tools do not automate sign-in and do not bypass CAPTCHA or App Check.
+- The extension mode's receiver listens on `127.0.0.1` only, with separate random keys for the agent and the extension.
 
 ## Acknowledgements
 
-The Recorder started from [Eleven Downloader Pro](https://github.com/jdcampolargo/ElevenDownloaderPro) by jdcampolargo, a Tampermonkey userscript that speeds up ElevenReader playback and saves the audio. The panel id `er-downloader-panel` and the trick of raising playback speed to 16× come from it. Audio capture, the receiver and the checks were written separately.
+The extension started from [Eleven Downloader Pro](https://github.com/jdcampolargo/ElevenDownloaderPro) by jdcampolargo, a Tampermonkey userscript that speeds up ElevenReader playback and saves the audio. The panel id `er-downloader-panel` and the trick of raising playback speed come from it. Recording the WebSocket stream with character timings follows the approach of the ElevenReader engine in [AniShift](https://github.com/MattyMroz/AniShift) by MattyMroz; no code was taken from either project.
 
 ## License
 
