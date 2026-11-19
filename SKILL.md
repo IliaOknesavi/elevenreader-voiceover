@@ -47,6 +47,10 @@ text.txt, parts/  # source text and the raw MP3 of each part
 
 `--parts 2` splits the text into two documents recorded in parallel, about 8× in total, but only on accounts that keep two streams per device. Elsewhere the server closes the older stream, and the script stops with "сервер закрыл поток … запустите с --parts 1". Use the default single part unless the account is known to keep two.
 
+## Reading aloud
+
+`echo '<text>' | uv run -q --with playwright python <skill>/scripts/speak.py --voice '<Voice>'` plays the text through the speakers as it streams, Markdown reduced to speech. It prints "звук пошёл через N с" when the sound starts; expect about 25–30 s from a cold start. SIGTERM stops it and still tidies the account; a harder kill is tidied by the next run. The recorder rules below apply to it as well.
+
 ## Rules
 
 - Record exactly the text the user asked for. Expanding hard-to-read abbreviations is fine; adding tags or content is not.

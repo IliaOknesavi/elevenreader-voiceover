@@ -111,6 +111,16 @@ Options:
 - `--keep-docs` keeps the imported document in your library.
 - `--parts 2` splits the text into two documents recorded in parallel, about 8× in total. This needs an account that keeps two streams per device; on other accounts the server closes the first stream when the second opens, and the script stops with a message saying so.
 
+### Reading aloud
+
+`scripts/speak.py` takes text on stdin (or `--text-file`), reduces Markdown to speech and plays the stream through `ffplay` as it arrives, without saving a file:
+
+```bash
+echo "Hello from ElevenReader" | uv run -q --with playwright python scripts/speak.py --voice "<voice name>"
+```
+
+From a cold start the first sound comes after about 25–30 seconds: starting the browser, importing the document and the site's own checks take most of it. Stopping it with SIGTERM or Ctrl+C still deletes the document and restores the account settings.
+
 ### Extension mode
 
 `scripts/reader.py` and the extension in `assets/extension/` record the tab's Web Audio output into uncompressed WAV parts with SHA-256 receipts, through a local receiver on `127.0.0.1:10940` or as a downloadable ZIP. It is kept for browsers where DevTools access is not available. The setup and the panel are described in [SKILL.md](SKILL.md) and [references/extension.md](references/extension.md).

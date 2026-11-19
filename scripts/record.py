@@ -102,7 +102,7 @@ class Part:
         self.closed = False
 
     def frame(self, payload):
-        if not isinstance(payload, str):
+        if not isinstance(payload, str) or self.out.closed:  # запись остановлена, поток ещё шлёт кадры
             return
         try:
             d = json.loads(payload)
@@ -200,10 +200,11 @@ async def launch(p, exe, window):
     proc.terminate(); sys.exit('Не удалось подключиться к Chromium по CDP')
 
 
-async def upload(page, part, total, name, tmp):
+async def upload(page, part, total, name, tmp, reload=True):
     f = Path(tmp) / f'{safe_name(name)} {part.index}-{total}.txt'
     f.write_text(part.text, encoding='utf-8')
-    await page.goto(LIBRARY, wait_until='domcontentloaded')
+    if reload:  # после прошлого импорта диалог надо сбросить
+        await page.goto(LIBRARY, wait_until='domcontentloaded')
     await page.get_by_role('button', name='Import', exact=True).first.click(timeout=60000)
     async with page.expect_response(lambda r: '/v1/reader/reads/add' in r.url and r.request.method == 'POST', timeout=120000) as reply:
         await page.locator('input[type=file]').first.set_input_files(str(f))
